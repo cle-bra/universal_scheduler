@@ -1,0 +1,43 @@
+{
+  "title": "Gebäude-Zeitschaltuhr",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Gebäude-Zeitschaltuhr einrichten",
+        "description": "Richtet die lokale Zeitsteuerung ein. Es werden keine Zugangsdaten benötigt."
+      }
+    },
+    "abort": {"already_configured": "Die Gebäude-Zeitschaltuhr ist bereits eingerichtet."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Feiertage & Urlaub",
+        "description": "Land und Postleitzahl für die Feiertagsberechnung sowie Urlaubszeiträume. Das Bundesland wird automatisch aus der PLZ bestimmt; das Bundesland-Feld ist nur ein optionaler Override. Ein Urlaub pro Zeile im Format JJJJ-MM-TT..JJJJ-MM-TT (oder ein einzelnes Datum).",
+        "data": {
+          "country": "Land (ISO-Code, z. B. DE)",
+          "postal_code": "Postleitzahl (bestimmt das Bundesland automatisch)",
+          "subdivision": "Bundesland-Override (z. B. NW, BY) – optional",
+          "vacations_text": "Urlaubszeiträume",
+          "condition_entities_text": "Zusätzliche Bedingungs-Entitäten (optional; sonst automatisch je Raum). Je Zeile: entity_id = Label @ Raum"
+        }
+      }
+    },
+    "error": {
+      "invalid_vacation": "Ungültiger Urlaubszeitraum. Format: JJJJ-MM-TT..JJJJ-MM-TT, ein Zeitraum pro Zeile.",
+      "invalid_plz": "Ungültige Postleitzahl. Bitte eine 5-stellige deutsche PLZ eingeben."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "calendar_status": {
+        "name": "Kalenderstatus",
+        "state": {
+          "normal": "Normal",
+          "holiday": "Feiertag",
+          "vacation": "Urlaub"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# universal_scheduler
+Universalzeitschaltuhr für Homeassistant

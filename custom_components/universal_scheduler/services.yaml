@@ -1,0 +1,37 @@
+set_enabled:
+  name: Zeitplan aktivieren/deaktivieren
+  description: Aktiviert oder deaktiviert einen Zeitplan.
+  fields:
+    schedule_id:
+      name: Zeitplan-ID
+      description: Die schedule_id des Zeitplans.
+      required: true
+      selector:
+        text:
+    enabled:
+      name: Aktiv
+      description: true = aktiv, false = inaktiv.
+      required: true
+      selector:
+        boolean:
+
+run_now:
+  name: Jetzt ausführen
+  description: Führt einen Zeitplan (oder einen einzelnen Eintrag) sofort aus – Bedingungen werden geprüft.
+  fields:
+    schedule_id:
+      name: Zeitplan-ID
+      description: Die schedule_id des Zeitplans.
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Eintrag-ID
+      description: Optional – nur diesen Eintrag ausführen.
+      required: false
+      selector:
+        text:
+
+reload:
+  name: Neu laden
+  description: Lädt Zeitpläne aus dem Speicher sowie Feiertags-/Urlaubskonfiguration neu.

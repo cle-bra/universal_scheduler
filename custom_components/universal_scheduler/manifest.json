@@ -1,0 +1,12 @@
+{
+  "domain": "universal_scheduler",
+  "name": "Gebäude-Zeitschaltuhr",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["http", "websocket_api", "frontend"],
+  "documentation": "https://github.com/cabrachtendorf/universal_scheduler",
+  "integration_type": "helper",
+  "iot_class": "local_push",
+  "requirements": ["holidays>=0.40"],
+  "version": "0.8.1"
+}
