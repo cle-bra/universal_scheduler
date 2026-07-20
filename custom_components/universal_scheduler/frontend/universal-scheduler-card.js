@@ -1,5 +1,5 @@
 /*! Universal Scheduler – Lovelace-Karten (Entity-Card + Overview-Card)
- *  Vanilla Web Components, kein Build nötig.  v0.9.2
+ *  Vanilla Web Components, kein Build nötig.  v0.9.3
  *  Wird von der Integration automatisch als Dashboard-Ressource geladen –
  *  keine manuelle Installation nötig. Kartentypen:
  *    - universal-scheduler-card           (eine Entität)
@@ -348,6 +348,7 @@ class BaseCard extends HTMLElement {
     const astroOn = e.schedule.time_mode !== "clock";
     const [hh, mm] = (e.schedule.time || "08:00").split(":");
     const off = e.schedule.solar_offset_minutes || 0, rnd = e.schedule.random_offset_minutes || 0;
+    const offAbs = Math.abs(off), offH = Math.floor(offAbs / 60), offM = offAbs % 60;
     const fns = functionsFor(domain), curFn = detectFunction(domain, e.action);
     const fnObj = fns.find((f) => f.id === curFn) || {};
     // Funktion oben mit Wert/Schieber
@@ -398,27 +399,35 @@ class BaseCard extends HTMLElement {
         </div>
       </div>
 
-      <div class="us-sec"><div class="lbl">Zeit ${astroOn ? "(via Astro)" : ""}</div>
-        <div class="us-inline">
-          <div class="us-time" style="${astroOn ? "opacity:.4;pointer-events:none" : ""};flex:0 0 auto">
+      <div class="us-sec"><div class="lbl">Zeit</div>
+        <div class="us-inline" style="align-items:flex-end">
+          <div style="flex:0 0 auto"><label>Art</label>
+            <select class="z-mode">
+              <option value="clock" ${astroOn ? "" : "selected"}>Feste Uhrzeit</option>
+              <option value="astro" ${astroOn ? "selected" : ""}>Astro (Sonne)</option>
+            </select>
+          </div>
+          ${astroOn ? `
+          <div style="flex:0 0 auto"><label>Ereignis</label><select class="a-event">${astroSel}</select></div>
+          <div style="flex:0 0 auto"><label>Richtung</label><select class="a-dir"><option value="+" ${off >= 0 ? "selected" : ""}>+ danach</option><option value="-" ${off < 0 ? "selected" : ""}>− davor</option></select></div>
+          <div class="us-time" style="flex:0 0 auto"><label style="margin:0">Versatz Std : Min</label>
+            <input class="a-oh" type="number" min="0" max="12" value="${pad2(offH)}"> :
+            <input class="a-om" type="number" min="0" max="59" value="${pad2(offM)}">
+          </div>` : `
+          <div class="us-time" style="flex:0 0 auto"><label style="margin:0">Uhrzeit</label>
             <input class="t-hh" type="number" min="0" max="23" value="${pad2(parseInt(hh || 0, 10))}"> :
             <input class="t-mm" type="number" min="0" max="59" value="${pad2(parseInt(mm || 0, 10))}">
-          </div>
+          </div>`}
           <div style="flex:0 0 auto"><label style="margin:0">Zufall ± (min)</label><input class="t-rnd us-num" type="number" min="0" value="${rnd}"></div>
         </div>
       </div>
 
-      <div class="us-sec"><div class="lbl">Tagesart & Astro</div>
+      <div class="us-sec"><div class="lbl">Feiertage & Urlaub</div>
         <div class="matrix">
           <div></div><div class="h">Egal</div><div class="h">Nur</div><div class="h">Nie</div>
           ${matrixRow("Feiertage", "f-holiday", e.holiday_mode)}
           ${matrixRow("Urlaub", "f-vacation", e.vacation_mode)}
           <div>Feiertag wie Sonntag</div><div style="text-align:center"><input type="checkbox" class="f-has" ${e.holidays_as_sunday ? "checked" : ""}></div><div></div><div></div>
-          <div>Astrofunktion</div><div style="text-align:center"><input type="checkbox" class="f-astro" ${astroOn ? "checked" : ""}></div><div></div><div></div>
-        </div>
-        <div class="us-inline f-astro-cfg" style="${astroOn ? "" : "display:none"}">
-          <div><label>Ereignis</label><select class="a-event">${astroSel}</select></div>
-          <div><label>Offset (min, ±)</label><input class="a-off us-num" type="number" value="${off}"></div>
         </div>
       </div>
 
@@ -445,10 +454,25 @@ class BaseCard extends HTMLElement {
 
   _collectDraft(root, domain) {
     const e = this._draft, q = (s) => root.querySelector(s);
-    const astroOn = q(".f-astro").checked;
-    if (astroOn) { e.schedule.time_mode = q(".a-event").value; e.schedule.solar_offset_minutes = parseInt(q(".a-off").value || "0", 10); }
-    else { e.schedule.time_mode = "clock"; e.schedule.time = `${pad2(+q(".t-hh").value || 0)}:${pad2(+q(".t-mm").value || 0)}`; }
-    e.schedule.random_offset_minutes = parseInt(q(".t-rnd").value || "0", 10);
+    const mode = q(".z-mode") ? q(".z-mode").value : (e.schedule.time_mode === "clock" ? "clock" : "astro");
+    if (mode === "astro") {
+      const evSel = q(".a-event");
+      if (evSel) {
+        e.schedule.time_mode = evSel.value;
+        const dir = q(".a-dir") && q(".a-dir").value === "-" ? -1 : 1;
+        const oh = parseInt((q(".a-oh") || {}).value || "0", 10) || 0;
+        const om = parseInt((q(".a-om") || {}).value || "0", 10) || 0;
+        e.schedule.solar_offset_minutes = Math.max(-720, Math.min(720, dir * (oh * 60 + om)));
+      } else if (e.schedule.time_mode === "clock") {
+        e.schedule.time_mode = "sunset";  // Umschalten Uhr -> Astro: sinnvoller Default
+      }
+    } else {
+      e.schedule.time_mode = "clock";
+      const hhEl = q(".t-hh"), mmEl = q(".t-mm");
+      if (hhEl && mmEl) e.schedule.time = `${pad2(+hhEl.value || 0)}:${pad2(+mmEl.value || 0)}`;
+    }
+    const rndEl = q(".t-rnd");
+    if (rndEl) e.schedule.random_offset_minutes = parseInt(rndEl.value || "0", 10);
     const rad = (name) => { const el = root.querySelector(`input[name="${name}"]:checked`); return el ? el.value : "ignore"; };
     e.holiday_mode = rad("f-holiday"); e.vacation_mode = rad("f-vacation"); e.holidays_as_sunday = q(".f-has").checked;
     // Funktion
@@ -482,8 +506,9 @@ class BaseCard extends HTMLElement {
     const domain = domainOf(targetEntityId);
     root.querySelectorAll(".us-daytile").forEach((t) => t.addEventListener("click", () => t.classList.toggle("on")));
     root.querySelectorAll(".f-preset").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); const d = PRESETS[b.dataset.preset]; root.querySelectorAll(".us-daytile").forEach((t) => t.classList.toggle("on", d.includes(t.dataset.day))); }));
-    root.querySelector(".f-astro").addEventListener("change", () => { this._collectDraft(root, domain); this.render(); });
-    ["a-event", "a-off"].forEach((c) => { const el = root.querySelector("." + c); if (el) el.addEventListener("change", () => { this._collectDraft(root, domain); this.render(); }); });
+    const zmode = root.querySelector(".z-mode");
+    if (zmode) zmode.addEventListener("change", () => { this._collectDraft(root, domain); this.render(); });
+    ["a-event", "a-dir", "a-oh", "a-om"].forEach((c) => { const el = root.querySelector("." + c); if (el) el.addEventListener("change", () => { this._collectDraft(root, domain); this.render(); }); });
     root.querySelectorAll(".fn-opt").forEach((o) => o.addEventListener("click", () => {
       this._collectDraft(root, domain);
       const f = functionsFor(domain).find((x) => x.id === o.dataset.fn) || {};
@@ -750,4 +775,4 @@ window.customCards.push(
   { type: "universal-scheduler-card", name: "Universal Scheduler – Entität", description: "Zeitplan einer Entität: Funktion, Tage, Zeit/Astro mit Sonnenverlauf, Bedingungen." },
   { type: "universal-scheduler-overview-card", name: "Universal Scheduler – Übersicht", description: "Alle Zeitpläne mit Filtern (Domäne, Raum, Feiertag, Urlaub, Suche) und Urlaubs-/Anwesenheitseingabe." },
 );
-console.info("%c universal-scheduler-card %c v0.9.2 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");
+console.info("%c universal-scheduler-card %c v0.9.3 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");
