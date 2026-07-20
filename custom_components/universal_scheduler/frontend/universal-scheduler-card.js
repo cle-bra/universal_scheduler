@@ -1,5 +1,5 @@
 /*! Universal Scheduler – Lovelace-Karten (Entity-Card + Overview-Card)
- *  Vanilla Web Components, kein Build nötig.  v0.9.1
+ *  Vanilla Web Components, kein Build nötig.  v0.9.2
  *  Wird von der Integration automatisch als Dashboard-Ressource geladen –
  *  keine manuelle Installation nötig. Kartentypen:
  *    - universal-scheduler-card           (eine Entität)
@@ -198,6 +198,7 @@ const STYLE = `
   .us-sub { color:var(--secondary-text-color); font-size:.9em; }
   .us-btn { cursor:pointer; border:none; border-radius:8px; padding:6px 10px; font-size:.9em; background:var(--primary-color); color:var(--text-primary-color); }
   .us-btn.secondary { background:var(--secondary-background-color); color:var(--primary-text-color); }
+  .us-btn.danger { background:var(--error-color,#c1352b); color:#fff; }
   .us-icon { cursor:pointer; color:var(--secondary-text-color); background:none; border:none; font-size:1.05em; padding:4px; }
   .us-sec { margin-top:12px; } .us-sec > .lbl { font-weight:600; margin-bottom:4px; }
   .us-days { display:flex; flex-wrap:wrap; gap:4px; }
@@ -438,7 +439,7 @@ class BaseCard extends HTMLElement {
         <button class="us-btn secondary f-cond-add" ${cands.length ? "" : "disabled"}>+ Bedingung</button>
       </div>
 
-      <div class="us-actions"><button class="us-btn f-save">Speichern</button><button class="us-btn secondary f-cancel">Abbrechen</button></div>
+      <div class="us-actions"><button class="us-btn f-save">Speichern</button><button class="us-btn secondary f-cancel">Abbrechen</button><span style="flex:1"></span><button class="us-btn danger f-delete" title="Diese Zeile löschen">Zeile löschen</button></div>
     </div>`;
   }
 
@@ -477,7 +478,7 @@ class BaseCard extends HTMLElement {
     e.schedule.weekdays = Array.from(root.querySelectorAll(".us-daytile.on")).map((t) => t.dataset.day);
   }
 
-  _wireEditor(root, targetEntityId, onSave) {
+  _wireEditor(root, targetEntityId, onSave, onDelete) {
     const domain = domainOf(targetEntityId);
     root.querySelectorAll(".us-daytile").forEach((t) => t.addEventListener("click", () => t.classList.toggle("on")));
     root.querySelectorAll(".f-preset").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); const d = PRESETS[b.dataset.preset]; root.querySelectorAll(".us-daytile").forEach((t) => t.classList.toggle("on", d.includes(t.dataset.day))); }));
@@ -507,6 +508,13 @@ class BaseCard extends HTMLElement {
       this._editing = null; this._draft = null; await this._load();
     });
     root.querySelector(".f-cancel").addEventListener("click", (ev) => { ev.preventDefault(); this._cancelEdit(); });
+    const del = root.querySelector(".f-delete");
+    if (del) del.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      if (!confirm("Diese Zeile wirklich unwiderruflich löschen?")) return;
+      if (onDelete) await onDelete();
+      this._editing = null; this._draft = null; await this._load();
+    });
   }
   async _load() {}
   render() {}
@@ -555,15 +563,16 @@ class UniversalSchedulerCard extends BaseCard {
       <div class="us-row-top"><input type="checkbox" class="row-enabled" ${e.enabled ? "checked" : ""}>
         <span class="us-fn">${esc(functionLabel(domainOf(this._config.entity), e.action))}</span>
         <button class="us-icon row-run" title="Jetzt ausführen">▶</button>
-        <button class="us-icon row-edit" title="Bearbeiten">✎</button>
-        <button class="us-icon row-del" title="Löschen">🗑</button></div>
+        <button class="us-icon row-edit" title="Bearbeiten">✎</button></div>
       <div class="us-sub" style="margin-top:4px">${esc(daysToText(e.schedule.weekdays))} · ${esc(timeToText(e.schedule))} · ${flagHtml("Feiertage", e.holiday_mode)}${flagHtml("Urlaub", e.vacation_mode)}${e.conditions && e.conditions.enabled && (e.conditions.items || []).length ? '<span style="font-weight:700">Bedingung</span>' : ""}</div>
     </div>`;
   }
   _wire() {
     const s = this._schedule;
     if (this._editing && s) {
-      this._wireEditor(this, this._config.entity, async (entry) => { const i = s.entries.findIndex((e) => e.entry_id === entry.entry_id); if (i >= 0) s.entries[i] = entry; else s.entries.push(entry); await this._saveSchedule(s); });
+      this._wireEditor(this, this._config.entity,
+        async (entry) => { const i = s.entries.findIndex((e) => e.entry_id === entry.entry_id); if (i >= 0) s.entries[i] = entry; else s.entries.push(entry); await this._saveSchedule(s); },
+        async () => { const eid = this._editing && this._editing.entryId; s.entries = s.entries.filter((e) => e.entry_id !== eid); await this._saveSchedule(s); });
       return;
     }
     const master = this.querySelector(".master");
@@ -575,7 +584,6 @@ class UniversalSchedulerCard extends BaseCard {
       row.querySelector(".row-edit").addEventListener("click", () => this._startEdit(s.schedule_id, entry));
       row.querySelector(".row-enabled").addEventListener("change", async (ev) => { entry.enabled = ev.target.checked; await this._saveSchedule(s); await this._load(); });
       row.querySelector(".row-run").addEventListener("click", async () => { await this._ws({ type: "universal_scheduler/run_now", schedule_id: s.schedule_id, entry_id: id }); });
-      row.querySelector(".row-del").addEventListener("click", async () => { if (!confirm("Diese Zeile löschen?")) return; s.entries = s.entries.filter((e) => e.entry_id !== id); await this._saveSchedule(s); await this._load(); });
     });
   }
 }
@@ -660,7 +668,7 @@ class UniversalSchedulerOverviewCard extends BaseCard {
         <td style="font-weight:700">${esc(functionLabel(domainOf(s.entity_id), e.action))}</td>
         <td>${esc(daysToText(e.schedule.weekdays))}</td><td>${esc(timeToText(e.schedule))}</td>
         <td>${flagHtml("Feiertag", e.holiday_mode)}${flagHtml("Urlaub", e.vacation_mode)}</td>
-        <td style="white-space:nowrap"><button class="us-icon o-run">▶</button><button class="us-icon o-edit">✎</button><button class="us-icon o-del">🗑</button></td></tr>`;
+        <td style="white-space:nowrap"><button class="us-icon o-run">▶</button><button class="us-icon o-edit">✎</button></td></tr>`;
       const ed = editing && editing.scheduleId === s.schedule_id && editing.entryId === e.entry_id;
       return ed ? base + `<tr><td colspan="7">${this._renderEditor(s.entity_id)}</td></tr>` : base;
     }).join("");
@@ -721,7 +729,9 @@ class UniversalSchedulerOverviewCard extends BaseCard {
       ev.preventDefault(); this._vacMsg = ""; this._vacations = this._collectVacations();
       this._vacations.splice(parseInt(b.closest(".vac-row").dataset.vi, 10), 1); this.render();
     }));
-    if (this._editing) { const s = (this._schedules || []).find((x) => x.schedule_id === this._editing.scheduleId); if (s) this._wireEditor(this, s.entity_id, async (entry) => { const i = s.entries.findIndex((e) => e.entry_id === entry.entry_id); if (i >= 0) s.entries[i] = entry; await this._saveSchedule(s); }); }
+    if (this._editing) { const s = (this._schedules || []).find((x) => x.schedule_id === this._editing.scheduleId); if (s) this._wireEditor(this, s.entity_id,
+      async (entry) => { const i = s.entries.findIndex((e) => e.entry_id === entry.entry_id); if (i >= 0) s.entries[i] = entry; await this._saveSchedule(s); },
+      async () => { const eid = this._editing && this._editing.entryId; s.entries = s.entries.filter((x) => x.entry_id !== eid); await this._saveSchedule(s); }); }
     this.querySelectorAll("tr[data-sid]").forEach((row) => {
       const sid = row.dataset.sid, eid = row.dataset.eid;
       const s = (this._schedules || []).find((x) => x.schedule_id === sid); if (!s) return;
@@ -729,7 +739,6 @@ class UniversalSchedulerOverviewCard extends BaseCard {
       row.querySelector(".o-enabled").addEventListener("change", async (ev) => { e.enabled = ev.target.checked; await this._saveSchedule(s); await this._load(); });
       row.querySelector(".o-run").addEventListener("click", async () => { await this._ws({ type: "universal_scheduler/run_now", schedule_id: sid, entry_id: eid }); });
       row.querySelector(".o-edit").addEventListener("click", () => this._startEdit(sid, e));
-      row.querySelector(".o-del").addEventListener("click", async () => { if (!confirm("Diese Zeile löschen?")) return; s.entries = s.entries.filter((x) => x.entry_id !== eid); await this._saveSchedule(s); await this._load(); });
     });
   }
 }
@@ -741,4 +750,4 @@ window.customCards.push(
   { type: "universal-scheduler-card", name: "Universal Scheduler – Entität", description: "Zeitplan einer Entität: Funktion, Tage, Zeit/Astro mit Sonnenverlauf, Bedingungen." },
   { type: "universal-scheduler-overview-card", name: "Universal Scheduler – Übersicht", description: "Alle Zeitpläne mit Filtern (Domäne, Raum, Feiertag, Urlaub, Suche) und Urlaubs-/Anwesenheitseingabe." },
 );
-console.info("%c universal-scheduler-card %c v0.9.1 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");
+console.info("%c universal-scheduler-card %c v0.9.2 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");
