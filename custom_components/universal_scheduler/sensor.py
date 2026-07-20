@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -13,9 +14,20 @@ from .entity import SchedulerEntity
 from .models import EntitySchedule
 from .plz import bundesland_name
 
+STATUS_ENTITY_ID = "sensor.universalzeitschaltuhr"
+
+
+def _migrate_status_entity_id(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Alte entity_id `sensor.kalenderstatus` einmalig auf einen sinnvollen Namen umziehen."""
+    registry = er.async_get(hass)
+    current = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_calendar_status")
+    if current and current != STATUS_ENTITY_ID and registry.async_get(STATUS_ENTITY_ID) is None:
+        registry.async_update_entity(current, new_entity_id=STATUS_ENTITY_ID)
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     manager = hass.data[DOMAIN][entry.entry_id]
+    _migrate_status_entity_id(hass, entry)
     async_add_entities([CalendarStatusSensor(manager, entry.entry_id)])
 
     @callback

@@ -1,7 +1,9 @@
 /*! Universal Scheduler – Lovelace-Karten (Entity-Card + Overview-Card)
- *  Vanilla Web Components, kein Build nötig.  v0.7.0
- *  Installation: Datei nach /config/www/ kopieren und als Dashboard-Ressource
- *  hinzufügen: URL /local/universal-scheduler-card.js , Typ "JavaScript-Modul".
+ *  Vanilla Web Components, kein Build nötig.  v0.9.1
+ *  Wird von der Integration automatisch als Dashboard-Ressource geladen –
+ *  keine manuelle Installation nötig. Kartentypen:
+ *    - universal-scheduler-card           (eine Entität)
+ *    - universal-scheduler-overview-card  (Übersicht + Urlaub/Anwesenheit)
  */
 
 const WEEKDAYS = [
@@ -163,6 +165,20 @@ function dedupe(list) {
   for (const it of list) { if (!it.entity_id || seen.has(it.entity_id)) continue; seen.add(it.entity_id); out.push(it); }
   return out;
 }
+// Gespeicherten Wert (Datum oder Datum+Uhrzeit) -> Wert für <input datetime-local>.
+function toLocalInput(v) {
+  if (!v) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v + "T00:00";
+  return String(v).replace(" ", "T").slice(0, 16);
+}
+// Datum+Uhrzeit hübsch anzeigen (TT.MM.JJJJ HH:MM).
+function fmtDateTime(v) {
+  const s = toLocalInput(v);
+  if (!s) return "—";
+  const [d, t] = s.split("T");
+  const [y, mo, da] = d.split("-");
+  return `${da}.${mo}.${y} ${t || "00:00"}`;
+}
 function candidateOptions(cands, selected) {
   if (!cands.length) return `<option value="">(keine passende Entität)</option>`;
   return `<option value="">– wählen –</option>` + cands.map((p) =>
@@ -211,6 +227,15 @@ const STYLE = `
   .us-filters select { padding:4px 6px; border-radius:8px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
   table.us-table { width:100%; border-collapse:collapse; }
   table.us-table td, table.us-table th { padding:6px; border-bottom:1px solid var(--divider-color); text-align:left; font-size:.9em; vertical-align:top; }
+  .us-status { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; color:var(--secondary-text-color); font-size:.9em; margin-bottom:8px; }
+  .us-status .pill { padding:2px 8px; border-radius:12px; background:var(--secondary-background-color); }
+  .us-status .pill.warn { background:var(--primary-color); color:var(--text-primary-color); }
+  .us-search { flex:1; min-width:140px; padding:4px 8px; border-radius:8px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
+  .vac-sec { border:1px solid var(--divider-color); border-radius:10px; padding:8px 10px; margin:10px 0; }
+  .vac-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:6px 0; }
+  .vac-row input[type=datetime-local] { padding:5px 8px; border-radius:8px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
+  .vac-row .sep { color:var(--secondary-text-color); }
+  .vac-empty { color:var(--secondary-text-color); padding:4px 0; }
 `;
 
 function newEntry(domain) {
@@ -270,9 +295,19 @@ function sunSvg(sun, eventKey, offsetMin) {
 
 /* ================= BaseCard ================= */
 class BaseCard extends HTMLElement {
-  constructor() { super(); this._hass = null; this._editing = null; this._draft = null; this._sun = null; this._pool = []; this._showAll = false; }
-  set hass(hass) { const first = !this._hass; this._hass = hass; if (first) { this._fetchSun(); this._load(); } }
+  constructor() { super(); this._hass = null; this._editing = null; this._draft = null; this._sun = null; this._pool = []; this._showAll = false; this._poll = null; this._liveOnHass = false; }
+  set hass(hass) {
+    const first = !this._hass; this._hass = hass;
+    if (first) { this._fetchSun(); this._load(); return; }
+    if (this._liveOnHass && !this._editing) this.render();  // Live-Zustände aktualisieren
+  }
   get hass() { return this._hass; }
+  // Regelmäßig neu laden, damit Änderungen aus anderen Karten/Sitzungen erscheinen.
+  connectedCallback() {
+    if (this._poll) return;
+    this._poll = setInterval(() => { if (this._hass && !this._editing) this._load(); }, 30000);
+  }
+  disconnectedCallback() { if (this._poll) { clearInterval(this._poll); this._poll = null; } }
   async _ws(msg) { return this._hass.callWS(msg); }
   async _saveSchedule(schedule) { return (await this._ws({ type: "universal_scheduler/save", schedule })).schedule; }
   async _fetchSun() { try { this._sun = await this._ws({ type: "universal_scheduler/sun_path" }); } catch (e) { this._sun = null; } if (this._editing) this.render(); }
@@ -479,7 +514,7 @@ class BaseCard extends HTMLElement {
 
 /* ================= Entity-Card ================= */
 class UniversalSchedulerCard extends BaseCard {
-  setConfig(config) { if (!config || !config.entity) throw new Error("Bitte 'entity' angeben, z. B. entity: light.kronleuchter_2"); this._config = config; this._schedule = null; }
+  setConfig(config) { if (!config || !config.entity) throw new Error("Bitte 'entity' angeben, z. B. entity: light.kronleuchter_2"); this._config = config; this._schedule = null; this._liveOnHass = true; }
   getCardSize() { return 8; }
   static getStubConfig(hass, entities) { return { entity: (entities && entities[0]) || "" }; }
 
@@ -547,30 +582,75 @@ class UniversalSchedulerCard extends BaseCard {
 
 /* ================= Overview-Card ================= */
 class UniversalSchedulerOverviewCard extends BaseCard {
-  setConfig(config) { this._config = config || {}; this._filter = { domain: "", holiday: "", vacation: "", enabled: "" }; }
-  getCardSize() { return 8; }
+  setConfig(config) { this._config = config || {}; this._filter = { domain: "", area: "", holiday: "", vacation: "", enabled: "", q: "" }; this._vacations = []; this._calendar = null; }
+  getCardSize() { return 10; }
+  // Abschnitts-Ansicht: standardmäßig volle Abschnittsbreite (mind. doppelt so breit).
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6, max_columns: 12 }; }
   async _load() {
-    if (!this._hass) return;
-    try { const res = await this._ws({ type: "universal_scheduler/list" }); this._schedules = res.schedules || []; this._pool = res.condition_pool || []; this._error = null; }
-    catch (err) { this._error = String(err && err.message ? err.message : err); }
+    if (!this._hass || this._editing) return;
+    try {
+      const res = await this._ws({ type: "universal_scheduler/list" });
+      this._schedules = res.schedules || [];
+      this._pool = res.condition_pool || [];
+      this._vacations = res.vacations || [];
+      this._calendar = res.calendar || null;
+      this._error = null;
+    } catch (err) { this._error = String(err && err.message ? err.message : err); }
     this.render();
   }
   _rows() {
     const out = [];
     for (const s of this._schedules || []) for (const e of s.entries || []) out.push({ s, e });
-    const f = this._filter;
+    const f = this._filter, hass = this._hass;
+    const q = (f.q || "").trim().toLowerCase();
     return out.filter(({ s, e }) => {
       if (f.domain && domainOf(s.entity_id) !== f.domain) return false;
+      if (f.area && (areaIdOf(hass, s.entity_id) || "") !== f.area) return false;
       if (f.holiday && e.holiday_mode !== f.holiday) return false;
       if (f.vacation && e.vacation_mode !== f.vacation) return false;
       if (f.enabled === "on" && !(s.enabled && e.enabled)) return false;
       if (f.enabled === "off" && (s.enabled && e.enabled)) return false;
+      if (q) {
+        const hay = (s.entity_id + " " + friendly(hass, s.entity_id) + " " +
+          functionLabel(domainOf(s.entity_id), e.action)).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
   }
+  _vacationSection() {
+    const rows = (this._vacations || []).map((v, i) => `
+      <div class="vac-row" data-vi="${i}">
+        <input type="datetime-local" class="vac-start" value="${esc(toLocalInput(v.start))}">
+        <span class="sep">bis</span>
+        <input type="datetime-local" class="vac-end" value="${esc(toLocalInput(v.end))}">
+        <button class="us-icon vac-del" title="löschen">🗑</button>
+      </div>`).join("");
+    return `<div class="us-sec vac-sec">
+      <div class="lbl">Urlaub / Anwesenheitssimulation</div>
+      <div class="us-sub">Beginn und Ende jeweils mit Datum + Uhrzeit. In diesen Zeiträumen greifen die „Urlaub: Nur/Nie“-Einstellungen der Zeilen.</div>
+      <div class="vac-list">${rows || '<div class="vac-empty">Kein Urlaub eingetragen.</div>'}</div>
+      <div class="us-quick">
+        <button class="us-btn secondary vac-add">+ Urlaub</button>
+        <button class="us-btn vac-save">Urlaub speichern</button>
+      </div>
+      ${this._vacMsg ? `<div class="us-sub" style="margin-top:6px">${esc(this._vacMsg)}</div>` : ""}
+    </div>`;
+  }
+  _statusLine() {
+    const c = this._calendar; if (!c) return "";
+    const loc = c.bundesland_name ? `${esc(c.bundesland_name)}${c.bundesland ? " (" + esc(c.bundesland) + ")" : ""}` : (c.bundesland ? esc(c.bundesland) : "—");
+    const today = c.is_vacation ? '<span class="pill warn">heute: Urlaub</span>'
+      : c.is_holiday ? `<span class="pill warn">heute: Feiertag${c.holiday_name ? " – " + esc(c.holiday_name) : ""}</span>`
+      : '<span class="pill">heute: normal</span>';
+    return `<div class="us-status"><span class="pill">📍 ${loc}${c.land ? " · " + esc(c.land) : ""}</span>${today}</div>`;
+  }
   render() {
     if (!this._hass) return;
+    const hass = this._hass;
     const domains = Array.from(new Set((this._schedules || []).map((s) => domainOf(s.entity_id)))).sort();
+    const areaIds = Array.from(new Set((this._schedules || []).map((s) => areaIdOf(hass, s.entity_id)).filter(Boolean)));
+    const areas = areaIds.map((id) => [id, areaName(hass, id) || id]).sort((a, b) => a[1].localeCompare(b[1]));
     const sel = (cls, val, opts) => `<select class="${cls}"><option value="">${opts[0]}</option>${opts.slice(1).map(([k, l]) => `<option value="${k}" ${val === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
     const rows = this._rows(), editing = this._editing;
     const tr = rows.map(({ s, e }) => {
@@ -586,18 +666,61 @@ class UniversalSchedulerOverviewCard extends BaseCard {
     }).join("");
     this.innerHTML = `<ha-card><style>${STYLE}</style>
       <div class="us-head"><div class="us-title">${esc(this._config.title || "Zeitschaltuhr – Übersicht")}</div></div>
+      ${this._statusLine()}
       <div class="us-filters">
         ${sel("flt-domain", this._filter.domain, ["Alle Domänen", ...domains.map((d) => [d, d])])}
+        ${areas.length ? sel("flt-area", this._filter.area, ["Alle Räume", ...areas]) : ""}
         ${sel("flt-holiday", this._filter.holiday, ["Feiertag: alle", ["only", "Feiertag NUR"], ["never", "Feiertag NIE"], ["ignore", "Feiertag EGAL"]])}
         ${sel("flt-vacation", this._filter.vacation, ["Urlaub: alle", ["only", "Urlaub NUR"], ["never", "Urlaub NIE"], ["ignore", "Urlaub EGAL"]])}
         ${sel("flt-enabled", this._filter.enabled, ["Status: alle", ["on", "nur aktive"], ["off", "nur inaktive"]])}
+        <input class="us-search flt-q" type="search" placeholder="Suche (Entität/Funktion)…" value="${esc(this._filter.q || "")}">
       </div>
       ${this._error ? `<div class="us-empty">Fehler: ${esc(this._error)}</div>` : ""}
-      ${rows.length ? `<table class="us-table"><tr><th></th><th>Entität</th><th>Funktion</th><th>Tage</th><th>Zeit</th><th>Tagesart</th><th></th></tr>${tr}</table>` : `<div class="us-empty">Keine Einträge (oder Filter zu eng).</div>`}</ha-card>`;
+      ${rows.length ? `<table class="us-table"><tr><th></th><th>Entität</th><th>Funktion</th><th>Tage</th><th>Zeit</th><th>Tagesart</th><th></th></tr>${tr}</table>` : `<div class="us-empty">Keine Einträge (oder Filter zu eng).</div>`}
+      ${this._vacationSection()}</ha-card>`;
     this._wireOverview();
   }
+  _collectVacations() {
+    return Array.from(this.querySelectorAll(".vac-row")).map((r) => ({
+      start: (r.querySelector(".vac-start").value || "").trim(),
+      end: (r.querySelector(".vac-end").value || "").trim(),
+    }));
+  }
+  async _saveVacations() {
+    const all = this._collectVacations();
+    if (all.some((v) => (v.start && !v.end) || (!v.start && v.end))) {
+      alert("Bitte für jeden Urlaub Beginn UND Ende angeben."); return;
+    }
+    const vacations = all.filter((v) => v.start && v.end);
+    if (vacations.some((v) => v.end < v.start)) {
+      alert("Ein Urlaubsende liegt vor dem Beginn."); return;
+    }
+    try {
+      const res = await this._ws({ type: "universal_scheduler/set_vacations", vacations });
+      this._vacations = res.vacations || vacations;
+      this._calendar = res.calendar || this._calendar;
+      this._vacMsg = "Urlaub gespeichert.";
+      this.render();
+    } catch (err) { alert("Speichern fehlgeschlagen: " + (err && err.message ? err.message : err)); }
+  }
   _wireOverview() {
-    ["domain", "holiday", "vacation", "enabled"].forEach((k) => { const el = this.querySelector(`.flt-${k}`); if (el) el.addEventListener("change", () => { this._filter[k] = el.value; this.render(); }); });
+    ["domain", "area", "holiday", "vacation", "enabled"].forEach((k) => { const el = this.querySelector(`.flt-${k}`); if (el) el.addEventListener("change", () => { this._filter[k] = el.value; this.render(); }); });
+    const search = this.querySelector(".flt-q");
+    if (search) search.addEventListener("input", () => {
+      this._filter.q = search.value; const pos = search.selectionStart;
+      this.render();
+      const ns = this.querySelector(".flt-q");
+      if (ns) { ns.focus(); try { ns.setSelectionRange(pos, pos); } catch (_) { } }
+    });
+    // Urlaub / Anwesenheitssimulation
+    const vacAdd = this.querySelector(".vac-add");
+    if (vacAdd) vacAdd.addEventListener("click", (ev) => { ev.preventDefault(); this._vacMsg = ""; this._vacations = this._collectVacations(); this._vacations.push({ start: "", end: "" }); this.render(); });
+    const vacSave = this.querySelector(".vac-save");
+    if (vacSave) vacSave.addEventListener("click", (ev) => { ev.preventDefault(); this._saveVacations(); });
+    this.querySelectorAll(".vac-del").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.preventDefault(); this._vacMsg = ""; this._vacations = this._collectVacations();
+      this._vacations.splice(parseInt(b.closest(".vac-row").dataset.vi, 10), 1); this.render();
+    }));
     if (this._editing) { const s = (this._schedules || []).find((x) => x.schedule_id === this._editing.scheduleId); if (s) this._wireEditor(this, s.entity_id, async (entry) => { const i = s.entries.findIndex((e) => e.entry_id === entry.entry_id); if (i >= 0) s.entries[i] = entry; await this._saveSchedule(s); }); }
     this.querySelectorAll("tr[data-sid]").forEach((row) => {
       const sid = row.dataset.sid, eid = row.dataset.eid;
@@ -616,6 +739,6 @@ if (!customElements.get("universal-scheduler-overview-card")) customElements.def
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "universal-scheduler-card", name: "Universal Scheduler – Entität", description: "Zeitplan einer Entität: Funktion, Tage, Zeit/Astro mit Sonnenverlauf, Bedingungen." },
-  { type: "universal-scheduler-overview-card", name: "Universal Scheduler – Übersicht", description: "Alle Zeitpläne mit Filtern nach Domäne, Feiertag, Urlaub." },
+  { type: "universal-scheduler-overview-card", name: "Universal Scheduler – Übersicht", description: "Alle Zeitpläne mit Filtern (Domäne, Raum, Feiertag, Urlaub, Suche) und Urlaubs-/Anwesenheitseingabe." },
 );
-console.info("%c universal-scheduler-card %c v0.8.1 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");
+console.info("%c universal-scheduler-card %c v0.9.1 ", "background:#0b6;color:#fff;border-radius:4px 0 0 4px", "background:#333;color:#fff;border-radius:0 4px 4px 0");

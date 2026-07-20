@@ -13,13 +13,11 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 from .const import (
     CONF_CONDITION_ENTITIES,
     CONF_COUNTRY,
-    CONF_POSTAL_CODE,
     CONF_SUBDIVISION,
     CONF_VACATIONS,
     DOMAIN,
 )
 from .models import VacationPeriod
-from .plz import normalize_plz, resolve_subdivision
 
 # Nur im Formular genutzt (Freitext), nicht persistiert.
 CONF_VACATIONS_TEXT = "vacations_text"
@@ -64,7 +62,8 @@ def _condition_entities_to_text(items: list[dict[str, str]]) -> str:
 def _parse_vacations(text: str) -> tuple[list[dict[str, str]], str | None]:
     """Freitext -> Liste von {start, end}. Ein Zeitraum pro Zeile.
 
-    Erlaubt: "2026-07-20..2026-08-03" oder ein einzelnes Datum "2026-12-24".
+    Erlaubt: "2026-07-20..2026-08-03", ein einzelnes Datum "2026-12-24" oder
+    mit Uhrzeit "2026-07-20T14:00..2026-08-03T10:00".
     """
     periods: list[dict[str, str]] = []
     for line in text.replace(",", "\n").splitlines():
@@ -114,11 +113,6 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         current = self.config_entry.options
 
         if user_input is not None:
-            raw_plz = user_input.get(CONF_POSTAL_CODE, "").strip()
-            plz = normalize_plz(raw_plz)
-            if raw_plz and plz is None:
-                errors[CONF_POSTAL_CODE] = "invalid_plz"
-
             vacations, error = _parse_vacations(user_input.get(CONF_VACATIONS_TEXT, ""))
             if error:
                 errors["base"] = error
@@ -128,7 +122,6 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     title="",
                     data={
                         CONF_COUNTRY: user_input.get(CONF_COUNTRY, "").strip().upper(),
-                        CONF_POSTAL_CODE: plz or "",
                         CONF_SUBDIVISION: user_input.get(CONF_SUBDIVISION, "").strip().upper(),
                         CONF_VACATIONS: vacations,
                         CONF_CONDITION_ENTITIES: _parse_condition_entities(
@@ -139,8 +132,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         schema = vol.Schema(
             {
-                vol.Optional(CONF_COUNTRY, default=current.get(CONF_COUNTRY, "DE")): str,
-                vol.Optional(CONF_POSTAL_CODE, default=current.get(CONF_POSTAL_CODE, "")): str,
+                vol.Optional(CONF_COUNTRY, default=current.get(CONF_COUNTRY, "")): str,
                 vol.Optional(CONF_SUBDIVISION, default=current.get(CONF_SUBDIVISION, "")): str,
                 vol.Optional(
                     CONF_VACATIONS_TEXT,

@@ -35,7 +35,7 @@ from .models import (
     VacationPeriod,
     conditional_should_fire,
 )
-from .plz import resolve_subdivision
+from .plz import resolve_subdivision, subdivision_from_coords
 from .storage import SchedulerStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,9 +75,18 @@ class SchedulerManager:
 
     def reload_calendar_config(self) -> None:
         options = self.entry.options
-        self.country = options.get(CONF_COUNTRY) or None
-        self.subdivision = resolve_subdivision(options.get(CONF_POSTAL_CODE)) or (
-            options.get(CONF_SUBDIVISION) or None
+        # Land: manuelle Angabe > in HA hinterlegtes Land.
+        self.country = (
+            (options.get(CONF_COUNTRY) or self.hass.config.country or "").strip().upper()
+            or None
+        )
+        # Bundesland: manueller Override > PLZ (Altbestand) > Standort in HA.
+        override = (options.get(CONF_SUBDIVISION) or "").strip().upper() or None
+        self.subdivision = (
+            override
+            or resolve_subdivision(options.get(CONF_POSTAL_CODE))
+            or subdivision_from_coords(self.hass.config.latitude, self.hass.config.longitude)
+            or None
         )
         self.holidays = HolidayProvider(self.country, self.subdivision)
         periods: list[VacationPeriod] = []
@@ -94,8 +103,31 @@ class SchedulerManager:
     def holiday_name(self, day: date | None = None) -> str | None:
         return self.holidays.name(day or dt_util.now().date())
 
-    def is_vacation(self, day: date | None = None) -> bool:
-        return self.vacations.is_vacation(day or dt_util.now().date())
+    def is_vacation(self, moment: date | datetime | None = None) -> bool:
+        """Urlaub? Ohne Argument zeitgenau für jetzt; mit ``date`` tagesgenau."""
+        if moment is None:
+            return self.vacations.is_vacation_at(dt_util.now())
+        if isinstance(moment, datetime):
+            return self.vacations.is_vacation_at(moment)
+        return self.vacations.is_vacation(moment)
+
+    # --- Urlaub lesen/schreiben (WebSocket-Karte) ------------------------
+
+    def vacations_as_list(self) -> list[dict[str, str]]:
+        return [{"start": p.start, "end": p.end} for p in self.vacations.periods]
+
+    async def set_vacations(self, raw_list: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """Urlaubszeiträume in den Options speichern (validiert Datum/Uhrzeit)."""
+        periods: list[dict[str, str]] = []
+        for raw in raw_list or []:
+            vp = VacationPeriod.from_dict(raw)  # validiert Format + Reihenfolge
+            periods.append({"start": vp.start, "end": vp.end})
+        new_options = {**self.entry.options, CONF_VACATIONS: periods}
+        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+        # Sofort übernehmen (der Update-Listener lädt zusätzlich neu – idempotent).
+        self.reload_calendar_config()
+        self.notify()
+        return self.vacations_as_list()
 
     # --- Listener/Persistenz ---------------------------------------------
 
@@ -199,12 +231,14 @@ class SchedulerManager:
         for offset in range(LOOKAHEAD_DAYS):
             day = now.date() + timedelta(days=offset)
             is_h = self.holidays.is_holiday(day)
-            is_v = self.vacations.is_vacation(day)
             for entry in schedule.entries:
+                when = self.scheduled_datetime(entry, day)
+                if when is None:
+                    continue
+                is_v = self.vacations.is_vacation_at(when)  # zeitgenau
                 if not self._runs_on_day(entry, day, is_h, is_v):
                     continue
-                when = self.scheduled_datetime(entry, day)
-                if when is not None and when > now:
+                if when > now:
                     candidates.append(when)
         return min(candidates, default=None)
 
@@ -215,7 +249,6 @@ class SchedulerManager:
         prefix = today.isoformat()
         self._executed = {key for key in self._executed if key.startswith(prefix)}
         is_h = self.holidays.is_holiday(today)
-        is_v = self.vacations.is_vacation(today)
         for schedule in self.schedules.values():
             if not schedule.enabled:
                 continue
@@ -223,10 +256,15 @@ class SchedulerManager:
                 if entry.is_conditional:
                     continue  # Fenster/Nachführung laufen über Zustandsänderungen, nicht über die Uhr
                 key = f"{prefix}:{entry.entry_id}"
-                if key in self._executed or not self._runs_on_day(entry, today, is_h, is_v):
+                if key in self._executed:
                     continue
                 when = self.scheduled_datetime(entry, today)
-                if when is not None and 0 <= (now - when).total_seconds() < 60:
+                if when is None:
+                    continue
+                is_v = self.vacations.is_vacation_at(when)  # zeitgenau
+                if not self._runs_on_day(entry, today, is_h, is_v):
+                    continue
+                if 0 <= (now - when).total_seconds() < 60:
                     self._executed.add(key)
                     await self._execute(schedule, entry, now)
         # Fenster/Nachführung ebenfalls beim Takt prüfen (Fensterbeginn erkennen).
@@ -237,7 +275,6 @@ class SchedulerManager:
         today = now.date()
         prefix = today.isoformat()
         is_h = self.holidays.is_holiday(today)
-        is_v = self.vacations.is_vacation(today)
         for schedule in self.schedules.values():
             if not schedule.enabled:
                 continue
@@ -247,9 +284,10 @@ class SchedulerManager:
                 key = f"{schedule.schedule_id}:{entry.entry_id}"
                 # Läuft die Zeile heute, und ist das Fenster (ab Startzeit) offen?
                 start = self.scheduled_datetime(entry, today)
+                is_v = self.vacations.is_vacation_at(start) if start else False  # zeitgenau
                 in_window = (
-                    self._runs_on_day(entry, today, is_h, is_v)
-                    and start is not None
+                    start is not None
+                    and self._runs_on_day(entry, today, is_h, is_v)
                     and now >= start
                 )
                 if not in_window:

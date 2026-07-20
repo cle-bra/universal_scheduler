@@ -13,25 +13,23 @@
     "step": {
       "init": {
         "title": "Feiertage & Urlaub",
-        "description": "Land und Postleitzahl für die Feiertagsberechnung sowie Urlaubszeiträume. Das Bundesland wird automatisch aus der PLZ bestimmt; das Bundesland-Feld ist nur ein optionaler Override. Ein Urlaub pro Zeile im Format JJJJ-MM-TT..JJJJ-MM-TT (oder ein einzelnes Datum).",
+        "description": "Land und Bundesland werden automatisch aus dem in Home Assistant hinterlegten Standort bestimmt – beide Felder sind nur optionale Overrides. Urlaubszeiträume lassen sich am bequemsten in der Übersichtskarte pflegen; hier alternativ ein Zeitraum pro Zeile im Format JJJJ-MM-TT..JJJJ-MM-TT (oder mit Uhrzeit JJJJ-MM-TTTHH:MM..JJJJ-MM-TTTHH:MM).",
         "data": {
-          "country": "Land (ISO-Code, z. B. DE)",
-          "postal_code": "Postleitzahl (bestimmt das Bundesland automatisch)",
-          "subdivision": "Bundesland-Override (z. B. NW, BY) – optional",
+          "country": "Land-Override (ISO-Code, z. B. DE) – optional, sonst aus HA-Standort",
+          "subdivision": "Bundesland-Override (z. B. NW, BY) – optional, sonst aus HA-Standort",
           "vacations_text": "Urlaubszeiträume",
           "condition_entities_text": "Zusätzliche Bedingungs-Entitäten (optional; sonst automatisch je Raum). Je Zeile: entity_id = Label @ Raum"
         }
       }
     },
     "error": {
-      "invalid_vacation": "Ungültiger Urlaubszeitraum. Format: JJJJ-MM-TT..JJJJ-MM-TT, ein Zeitraum pro Zeile.",
-      "invalid_plz": "Ungültige Postleitzahl. Bitte eine 5-stellige deutsche PLZ eingeben."
+      "invalid_vacation": "Ungültiger Urlaubszeitraum. Format: JJJJ-MM-TT..JJJJ-MM-TT (optional mit Uhrzeit), ein Zeitraum pro Zeile."
     }
   },
   "entity": {
     "sensor": {
       "calendar_status": {
-        "name": "Kalenderstatus",
+        "name": "Universalzeitschaltuhr",
         "state": {
           "normal": "Normal",
           "holiday": "Feiertag",

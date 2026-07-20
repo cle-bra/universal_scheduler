@@ -11,7 +11,7 @@ Struktur:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import date, time
+from datetime import date, datetime, time
 from typing import Any
 from uuid import uuid4
 
@@ -294,21 +294,54 @@ class EntitySchedule:
 
 @dataclass(slots=True)
 class VacationPeriod:
-    """Ein vom Nutzer gesetzter Urlaubszeitraum (inklusive Start- und Endtag)."""
+    """Ein vom Nutzer gesetzter Urlaubszeitraum.
+
+    ``start`` und ``end`` sind ISO-Strings und dürfen entweder ein reines Datum
+    (``JJJJ-MM-TT``) oder Datum + Uhrzeit (``JJJJ-MM-TTTHH:MM``) sein. Bei einem
+    reinen Datum beginnt der Urlaub um 00:00 des Starttags und endet um 23:59:59
+    des Endtags (also den ganzen Tag einschließend). Mit Uhrzeit gilt die exakte
+    Minute – so kann die Anwesenheitssimulation zeitgenau starten und enden.
+    """
 
     start: str
     end: str
 
     def __post_init__(self) -> None:
-        if self.as_date(self.end) < self.as_date(self.start):
+        if self.end_dt() < self.start_dt():
             raise ValueError(f"Urlaubsende {self.end} liegt vor Beginn {self.start}")
 
     @staticmethod
-    def as_date(value: str) -> date:
-        return date.fromisoformat(value)
+    def _parse(value: str, *, end: bool = False) -> datetime:
+        """ISO-String -> naive datetime. Reines Datum -> Tagesanfang bzw. -ende."""
+        text = str(value).strip().replace(" ", "T")
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            # Nur Datum angegeben
+            day = date.fromisoformat(text)
+            return datetime.combine(day, time(23, 59, 59) if end else time(0, 0))
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+        # Reines Datum wurde als 00:00 geparst -> Endtag auf Tagesende ausdehnen.
+        if end and "T" not in text and dt.time() == time(0, 0):
+            return datetime.combine(dt.date(), time(23, 59, 59))
+        return dt
+
+    def start_dt(self) -> datetime:
+        return self._parse(self.start)
+
+    def end_dt(self) -> datetime:
+        return self._parse(self.end, end=True)
 
     def contains(self, day: date) -> bool:
-        return self.as_date(self.start) <= day <= self.as_date(self.end)
+        """Grober Tagesfilter: liegt ``day`` im Zeitraum (tagesgenau, inklusive)?"""
+        return self.start_dt().date() <= day <= self.end_dt().date()
+
+    def contains_at(self, moment: datetime) -> bool:
+        """Zeitgenauer Filter: liegt der exakte Zeitpunkt im Urlaub?"""
+        if moment.tzinfo is not None:
+            moment = moment.replace(tzinfo=None)
+        return self.start_dt() <= moment <= self.end_dt()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "VacationPeriod":

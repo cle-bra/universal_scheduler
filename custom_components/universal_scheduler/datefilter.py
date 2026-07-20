@@ -7,7 +7,7 @@ wird vom Nutzer als Liste von Zeiträumen gepflegt (siehe VacationPeriod).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 import logging
 
 try:  # holidays ist eine echte Laufzeitabhängigkeit (siehe manifest.json)
@@ -64,7 +64,12 @@ class VacationProvider:
         self.periods = list(periods or [])
 
     def is_vacation(self, day: date) -> bool:
+        """Grober Tagesfilter (tagesgenau) – für Vorschau/Statusanzeige."""
         return any(period.contains(day) for period in self.periods)
+
+    def is_vacation_at(self, moment: datetime) -> bool:
+        """Zeitgenauer Filter – der Urlaub beginnt/endet zur hinterlegten Uhrzeit."""
+        return any(period.contains_at(moment) for period in self.periods)
 
     def active_period(self, day: date) -> VacationPeriod | None:
         for period in self.periods:

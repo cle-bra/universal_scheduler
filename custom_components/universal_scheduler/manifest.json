@@ -8,5 +8,5 @@
   "integration_type": "helper",
   "iot_class": "local_push",
   "requirements": ["holidays>=0.40"],
-  "version": "0.8.1"
+  "version": "0.9.1"
 }

@@ -16,6 +16,7 @@ from .astro import sun_curve
 from .const import CONF_CONDITION_ENTITIES, DOMAIN
 from .manager import SchedulerManager
 from .models import COMPARATOR_ALIASES, WEEKDAY_PRESETS
+from .plz import bundesland_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,12 +35,14 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_enabled)
     websocket_api.async_register_command(hass, ws_run_now)
     websocket_api.async_register_command(hass, ws_sun_path)
+    websocket_api.async_register_command(hass, ws_set_vacations)
 
 
 def _calendar_info(manager: SchedulerManager) -> dict[str, Any]:
     return {
         "land": manager.country,
         "bundesland": manager.subdivision,
+        "bundesland_name": bundesland_name(manager.subdivision),
         "is_holiday": manager.is_holiday(),
         "holiday_name": manager.holiday_name(),
         "is_vacation": manager.is_vacation(),
@@ -61,6 +64,7 @@ async def ws_list(hass, connection, msg):
             "comparators": sorted(set(COMPARATOR_ALIASES)),
             "condition_pool": manager.entry.options.get(CONF_CONDITION_ENTITIES, []),
             "calendar": _calendar_info(manager),
+            "vacations": manager.vacations_as_list(),
         },
     )
 
@@ -127,6 +131,31 @@ async def ws_run_now(hass, connection, msg):
         return
     await manager.run_entry_now(msg["schedule_id"], msg.get("entry_id"))
     connection.send_result(msg["id"], {"ran": msg["schedule_id"]})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "universal_scheduler/set_vacations",
+        vol.Required("vacations"): [
+            {vol.Required("start"): str, vol.Required("end"): str}
+        ],
+    }
+)
+@websocket_api.async_response
+async def ws_set_vacations(hass, connection, msg):
+    """Urlaubszeiträume (Datum + Uhrzeit) aus der Übersichtskarte speichern."""
+    manager = _manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Integration nicht geladen")
+        return
+    try:
+        vacations = await manager.set_vacations(msg["vacations"])
+    except (ValueError, KeyError, TypeError) as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    connection.send_result(
+        msg["id"], {"vacations": vacations, "calendar": _calendar_info(manager)}
+    )
 
 
 @websocket_api.websocket_command(

@@ -4,7 +4,7 @@ DOMAIN = "universal_scheduler"
 PLATFORMS = ["switch", "sensor"]
 
 # Gebündelte Lovelace-Karte (automatisch geladen, keine manuelle Ressource nötig)
-CARD_VERSION = "0.8.1"
+CARD_VERSION = "0.9.1"
 CARD_FILENAME = "universal-scheduler-card.js"
 CARD_URL = f"/{DOMAIN}/{CARD_FILENAME}"
 STORAGE_KEY = f"{DOMAIN}.programs"
